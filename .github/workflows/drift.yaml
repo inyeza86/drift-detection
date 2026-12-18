@@ -1,82 +1,82 @@
 name: drift detection
 
 on:
-    workflow_dispatch:
-        inputs:
-            action:
-                description: "The action to perform on the S3 bucket."
-                required: true
-                default: "plan"
-                type: choice
-                options:
-                    - plan
-                    - apply
-                    - destroy
-    schedule:
-        - cron: "*/5 * * * *" # Runs every day at midnight
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "The action to perform on the S3 bucket."
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+  # schedule:
+  #     - cron: "*/5 * * * *" # Runs every day at midnight
 
 jobs:
-    drift_detection:
-        name: "Terraform Drift Detection"
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            id-token: write
+  drift_detection:
+    name: "Terraform Drift Detection"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
-        defaults:
-            run:
-                shell: bash
-                working-directory: ./S3
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./S3
 
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v7
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
-            - name: Configure AWS Credentials
-              uses: aws-actions/configure-aws-credentials@v6
-              with:
-                  role-to-assume: ${{ secrets.ROLE_ARN }}
-                  aws-region: ${{ vars.REGION }}
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: ${{ vars.REGION }}
 
-            - name: Setup Terraform
-              uses: hashicorp/setup-terraform@v4
-              with:
-                  terraform_version: 1.14.3
-                  terraform_wrapper: false
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.14.3
+          terraform_wrapper: false
 
-            - name: Terraform Init
-              run: terraform init
+      - name: Terraform Init
+        run: terraform init
 
-            - name: Terraform Format
-              run: terraform fmt -check
+      - name: Terraform Format
+        run: terraform fmt -check
 
-            # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
-            - name: Terraform Validate
-              run: terraform validate
+      # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
+      - name: Terraform Validate
+        run: terraform validate
 
-            # check the drift of the infrastructure
-            - name: Terraform Plan (drift check)
-              id: drift_check
-              run: |
-                  set +e
-                  terraform plan -no-color -detailed-exitcode -input=false -out drift_check > drift_plan.log 2>&1
-                  EXIT_CODE=$?
-                  set -e
-                  echo "Drift check exit code: $EXIT_CODE"
-                  echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
-                  terraform show -no-color drift_check > tfplanfile.txt || true
-                  cat drift_plan.log
+      # check the drift of the infrastructure
+      - name: Terraform Plan (drift check)
+        id: drift_check
+        run: |
+          set +e
+          terraform plan -no-color -detailed-exitcode -input=false -out drift_check > drift_plan.log 2>&1
+          EXIT_CODE=$?
+          set -e
+          echo "Drift check exit code: $EXIT_CODE"
+          echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+          terraform show -no-color drift_check > tfplanfile.txt || true
+          cat drift_plan.log
 
-              # upload the drift plan log as an artifact
-            - name: Upload Drift Plan Log
-              uses: actions/upload-artifact@v7
-              with:
-                  name: drift_plan_log
-                  path: ./S3/drift_plan.log
+        # upload the drift plan log as an artifact
+      - name: Upload Drift Plan Log
+        uses: actions/upload-artifact@v7
+        with:
+          name: drift_plan_log
+          path: ./S3/drift_plan.log
 
-              # send a notification if drift is detected
-            - name: Notify on Drift Detection
-              if: steps.drift_check.outputs.exit_code == '2'
-              run: |
-                  echo "Drift detected in the infrastructure. Please review the drift_plan.log artifact for details."
-                  # You can add additional notification logic here, such as sending an email or Slack message.
+        # send a notification if drift is detected
+      - name: Notify on Drift Detection
+        if: steps.drift_check.outputs.exit_code == '2'
+        run: |
+          echo "Drift detected in the infrastructure. Please review the drift_plan.log artifact for details."
+          # You can add additional notification logic here, such as sending an email or Slack message.
