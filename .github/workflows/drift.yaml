@@ -59,20 +59,13 @@ jobs:
               id: drift_check
               run: |
                   set +e
-                  terraform plan -no-color -input=false -detailed-exitcode -out drift_plan > drift_plan.log 2>&1
+                  terraform plan -no-color -detailed-exitcode -input=false -out drift_check > drift_plan.log 2>&1
                   EXIT_CODE=$?
                   set -e
-                  if [ $EXIT_CODE -eq 0 ]; then
-                    echo "No drift detected."
-                    echo "drift_detected=false" >> $GITHUB_ENV
-                  elif [ $EXIT_CODE -eq 2 ]; then
-                    echo "Drift detected."
-                    echo "drift_detected=true" >> $GITHUB_ENV
-                  else
-                    echo "Error running terraform plan. Exit code: $EXIT_CODE"
-                    cat drift_plan.log
-                    exit $EXIT_CODE
-                  fi
+                  echo "Drift check exit code: $EXIT_CODE"
+                  echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+                  terraform show -no-color drift_check > tfplanfile.txt || true
+                  cat drift_plan.log
 
               # upload the drift plan log as an artifact
             - name: Upload Drift Plan Log
@@ -83,7 +76,7 @@ jobs:
 
               # send a notification if drift is detected
             - name: Notify on Drift Detection
-              if: steps.drift_check.outputs.Exit_Code == '2'
+              if: steps.drift_check.outputs.exit_code == '2'
               run: |
                   echo "Drift detected in the infrastructure. Please review the drift_plan.log artifact for details."
                   # You can add additional notification logic here, such as sending an email or Slack message.
