@@ -1,6 +1,6 @@
 terraform {
   backend "s3" {
-    bucket = "var.bucket_name"
+    bucket = "drift-detection-inyeza"
     key    = "dev/terraform.tfstate"
     region = "us-east-1"
   }
