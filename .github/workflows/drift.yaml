@@ -1,0 +1,89 @@
+name: drift detection
+
+on:
+    workflow_dispatch:
+        inputs:
+            action:
+                description: "The action to perform on the S3 bucket."
+                required: true
+                default: "plan"
+                type: choice
+                options:
+                    - plan
+                    - apply
+                    - destroy
+    schedule:
+        - cron: "*/5 * * * *" # Runs every day at midnight
+
+jobs:
+    drift_detection:
+        name: "Terraform Drift Detection"
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            id-token: write
+
+        defaults:
+            run:
+                shell: bash
+                working-directory: ./S3
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Configure AWS Credentials
+              uses: aws-actions/configure-aws-credentials@v6
+              with:
+                  role-to-assume: ${{ secrets.ROLE_ARN }}
+                  aws-region: ${{ vars.REGION }}
+
+            - name: Setup Terraform
+              uses: hashicorp/setup-terraform@v4
+              with:
+                  terraform_version: 1.14.3
+                  terraform_wrapper: false
+
+            - name: Terraform Init
+              run: terraform init
+
+            - name: Terraform Format
+              run: terraform fmt -check
+
+            # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
+            - name: Terraform Validate
+              run: terraform validate
+
+            # check the drift of the infrastructure
+            - name: Terraform Plan (drift check)
+              id: drift_check
+              run: |
+                  set +e
+                  terraform plan -no-color -input=false -detailed-exitcode -out drift_plan > drift_plan.log 2>&1
+                  EXIT_CODE=$?
+                  set -e
+                  if [ $EXIT_CODE -eq 0 ]; then
+                    echo "No drift detected."
+                    echo "drift_detected=false" >> $GITHUB_ENV
+                  elif [ $EXIT_CODE -eq 2 ]; then
+                    echo "Drift detected."
+                    echo "drift_detected=true" >> $GITHUB_ENV
+                  else
+                    echo "Error running terraform plan. Exit code: $EXIT_CODE"
+                    cat drift_plan.log
+                    exit $EXIT_CODE
+                  fi
+
+              # upload the drift plan log as an artifact
+            - name: Upload Drift Plan Log
+              uses: actions/upload-artifact@v7
+              with:
+                  name: drift_plan_log
+                  path: ./s3/drift_plan.log
+
+              # send a notification if drift is detected
+            - name: Notify on Drift Detection
+              if: steps.drift_check.outputs.Exit_Code == '2'
+              run: |
+                  echo "Drift detected in the infrastructure. Please review the drift_plan.log artifact for details."
+                  # You can add additional notification logic here, such as sending an email or Slack message.
