@@ -28,6 +28,7 @@ jobs:
         defaults:
             run:
                 shell: bash
+                working-directory: ./S3
 
         steps:
             # Checkout the repository to the GitHub Actions runner
