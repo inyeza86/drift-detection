@@ -72,7 +72,7 @@ jobs:
               uses: actions/upload-artifact@v7
               with:
                   name: drift_plan_log
-                  path: ./s3/drift_plan.log
+                  path: ./S3/drift_plan.log
 
               # send a notification if drift is detected
             - name: Notify on Drift Detection
