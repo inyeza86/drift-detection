@@ -29,8 +29,8 @@ jobs:
               uses: actions/checkout@v7
 
             # Authenticate using the PR-specific IAM role
-            - name: Configure AWS Credentials
-              uses: aws-actions/configure-aws-credentials@v7
+            - name: ReConfigure AWS Credentials
+              uses: aws-actions/configure-aws-credentials@v6
               with:
                   role-to-assume: ${{ secrets.PR_ROLE_ARN }}
                   aws-region: ${{ vars.REGION }}
