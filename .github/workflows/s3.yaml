@@ -1,76 +1,77 @@
 name: "Terraform"
 
 on:
-    #   push:
-    #     branches: [ "main" ]
-    #   pull_request:
-    #     branches: [ "main" ]
-    workflow_dispatch:
-        inputs:
-            action:
-                description: "The action to perform on the S3 bucket."
-                required: true
-                default: "apply"
-                type: choice
-                options:
-                    - apply
-                    - destroy
+  push:
+    branches: ["main"]
+  # pull_request:
+  #   branches: [ "main" ]
+  #   types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "The action to perform on the S3 bucket."
+        required: true
+        default: "apply"
+        type: choice
+        options:
+          - apply
+          - destroy
 
 jobs:
-    bucket_creation:
-        name: "Terraform S3 Bucket Creation"
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            id-token: write
+  bucket_creation:
+    name: "Terraform S3 Bucket Creation"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
-        # Use the Bash shell regardless whether the GitHub Actions runner is ubuntu-latest, macos-latest, or windows-latest
-        defaults:
-            run:
-                shell: bash
-                working-directory: ./S3
+    # Use the Bash shell regardless whether the GitHub Actions runner is ubuntu-latest, macos-latest, or windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ./S3
 
-        steps:
-            # Checkout the repository to the GitHub Actions runner
-            - name: Checkout
-              uses: actions/checkout@v7
+    steps:
+      # Checkout the repository to the GitHub Actions runner
+      - name: Checkout
+        uses: actions/checkout@v7
 
-            # Configure AWS credentials for the GitHub Actions runner to use when interacting with AWS services
-            - name: Configure AWS Credentials
-              uses: aws-actions/configure-aws-credentials@v6
-              with:
-                  role-to-assume: ${{ secrets.ROLE_ARN }}
-                  aws-region: ${{ vars.REGION }}
+      # Configure AWS credentials for the GitHub Actions runner to use when interacting with AWS services
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v7
+        with:
+          role-to-assume: ${{ secrets.ROLE_ARN }}
+          aws-region: ${{ vars.REGION }}
 
-            # Install the latest version of Terraform CLI and configure the Terraform CLI configuration file with a Terraform Cloud user API token
-            - name: Setup Terraform
-              uses: hashicorp/setup-terraform@v4
-              with:
-                  terraform_version: 1.14.3
+      # Install the latest version of Terraform CLI and configure the Terraform CLI configuration file with a Terraform Cloud user API token
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.14.3
 
-            # Initialize a new or existing Terraform working directory by creating initial files, loading any remote state, downloading modules, etc.
-            - name: Terraform Init
-              run: terraform init
+      # Initialize a new or existing Terraform working directory by creating initial files, loading any remote state, downloading modules, etc.
+      - name: Terraform Init
+        run: terraform init
 
-            # Checks that all Terraform configuration files adhere to a canonical format
-            - name: Terraform Format
-              run: terraform fmt -check
+      # Checks that all Terraform configuration files adhere to a canonical format
+      - name: Terraform Format
+        run: terraform fmt -check
 
-            # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
-            - name: Terraform Validate
-              run: terraform validate
+      # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
+      - name: Terraform Validate
+        run: terraform validate
 
-            # Generates an execution plan for Terraform
-            - name: Terraform Plan
-              if: ${{ github.event.inputs.action != 'destroy' }}
-              run: terraform plan  -no-color -input=false -out tfplan
+      # Generates an execution plan for Terraform
+      - name: Terraform Plan
+        if: ${{ github.event.inputs.action != 'destroy' }}
+        run: terraform plan  -no-color -input=false -out tfplan
 
-            # Applies the changes required to reach the desired state of the configuration
-            - name: Terraform Apply
-              if: ${{ github.event.inputs.action == 'apply' }}
-              run: terraform apply -input=false tfplan
+      # Applies the changes required to reach the desired state of the configuration
+      - name: Terraform Apply
+        if: ${{ github.event.inputs.action == 'apply' }}
+        run: terraform apply -input=false tfplan
 
-            # Destroys the Terraform-managed infrastructure
-            - name: Terraform Destroy
-              if: ${{ github.event.inputs.action == 'destroy' }}
-              run: terraform destroy -auto-approve -input=false
+      # Destroys the Terraform-managed infrastructure
+      - name: Terraform Destroy
+        if: ${{ github.event.inputs.action == 'destroy' }}
+        run: terraform destroy -auto-approve -input=false

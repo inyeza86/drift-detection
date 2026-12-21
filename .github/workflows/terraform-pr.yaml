@@ -1,0 +1,58 @@
+name: "Terraform PR Validation"
+
+on:
+    pull_request:
+        branches:
+            - main
+        types:
+            - opened
+            - synchronize
+            - reopened
+
+permissions:
+    contents: read
+    id-token: write
+
+jobs:
+    terraform_pr:
+        name: "Terraform PR Checks"
+        runs-on: ubuntu-latest
+
+        defaults:
+            run:
+                shell: bash
+                working-directory: ./S3
+
+        steps:
+            # Checkout the pull request code
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            # Authenticate using the PR-specific IAM role
+            - name: Configure AWS Credentials
+              uses: aws-actions/configure-aws-credentials@v7
+              with:
+                  role-to-assume: ${{ secrets.PR_ROLE_ARN }}
+                  aws-region: ${{ vars.REGION }}
+
+            # Install Terraform
+            - name: Setup Terraform
+              uses: hashicorp/setup-terraform@v4
+              with:
+                  terraform_version: 1.14.3
+
+            # Check Terraform formatting
+            - name: Terraform Format
+              run: terraform fmt -check -recursive
+
+            # Initialize Terraform and connect to the S3 backend
+            - name: Terraform Init
+              run: terraform init -input=false
+
+            # Validate Terraform configuration
+            - name: Terraform Validate
+              run: terraform validate
+
+            # Generate Terraform execution plan
+            - name: Terraform Plan
+              run: terraform plan -no-color -input=false
