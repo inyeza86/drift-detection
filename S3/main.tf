@@ -5,7 +5,7 @@ resource "aws_s3_bucket" "example" {
     Name        = "My bucket"
     Environment = "Dev"
     ManagedBy   = "Terraform"
-    Owner       = "Inyeza"
+    Owner       = "Inyeza12"
 
   }
 }
