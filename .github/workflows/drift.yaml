@@ -1,27 +1,107 @@
-name: drift detection
+# name: drift detection
+
+# on:
+#   workflow_dispatch:
+#     inputs:
+#       action:
+#         description: "The action to perform on the S3 bucket."
+#         required: true
+#         default: "plan"
+#         type: choice
+#         options:
+#           - plan
+#           - apply
+#           - destroy
+#   # schedule:
+#   #     - cron: "*/5 * * * *" # Runs every day at midnight
+
+# jobs:
+#   drift_detection:
+#     name: "Terraform Drift Detection"
+#     runs-on: ubuntu-latest
+#     permissions:
+#       contents: read
+#       id-token: write
+
+#     defaults:
+#       run:
+#         shell: bash
+#         working-directory: ./S3
+
+#     steps:
+#       - name: Checkout
+#         uses: actions/checkout@v7
+
+#       - name: Configure AWS Credentials
+#         uses: aws-actions/configure-aws-credentials@v6
+#         with:
+#           role-to-assume: ${{ secrets.ROLE_ARN }}
+#           aws-region: ${{ vars.REGION }}
+
+#       - name: Setup Terraform
+#         uses: hashicorp/setup-terraform@v4
+#         with:
+#           terraform_version: 1.14.3
+#           terraform_wrapper: false
+
+#       - name: Terraform Init
+#         run: terraform init
+
+#       - name: Terraform Format
+#         run: terraform fmt -check
+
+#       # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
+#       - name: Terraform Validate
+#         run: terraform validate
+
+#       # check the drift of the infrastructure
+#       - name: Terraform Plan (drift check)
+#         id: drift_check
+#         run: |
+#           set +e
+#           terraform plan -no-color -detailed-exitcode -input=false -out drift_check > drift_plan.log 2>&1
+#           EXIT_CODE=$?
+#           set -e
+#           echo "Drift check exit code: $EXIT_CODE"
+#           echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+#           terraform show -no-color drift_check > tfplanfile.txt || true
+#           cat drift_plan.log
+
+#         # upload the drift plan log as an artifact
+#       - name: Upload Drift Plan Log
+#         uses: actions/upload-artifact@v7
+#         with:
+#           name: drift_plan_log
+#           path: ./S3/drift_plan.log
+
+#         # send a notification if drift is detected
+#       - name: Notify on Drift Detection
+#         if: steps.drift_check.outputs.exit_code == '2'
+#         run: |
+#           echo "Drift detected in the infrastructure. Please review the drift_plan.log artifact for details."
+# You can add additional notification logic here, such as sending an email or Slack message.
+
+name: Terraform Drift Detection and Remediation
 
 on:
   workflow_dispatch:
-    inputs:
-      action:
-        description: "The action to perform on the S3 bucket."
-        required: true
-        default: "plan"
-        type: choice
-        options:
-          - plan
-          - apply
-          - destroy
-  # schedule:
-  #     - cron: "*/5 * * * *" # Runs every day at midnight
+
+  schedule:
+    - cron: "*/5 * * * *"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-drift-remediation
+  cancel-in-progress: false
 
 jobs:
   drift_detection:
-    name: "Terraform Drift Detection"
+    name: Detect and Remediate Drift
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 30
 
     defaults:
       run:
@@ -50,33 +130,98 @@ jobs:
       - name: Terraform Format
         run: terraform fmt -check
 
-      # Validates the Terraform configuration files in a directory, pointing out any syntax errors or other issues
       - name: Terraform Validate
         run: terraform validate
 
-      # check the drift of the infrastructure
-      - name: Terraform Plan (drift check)
-        id: drift_check
+      - name: Terraform Plan
+        id: plan
         run: |
           set +e
-          terraform plan -no-color -detailed-exitcode -input=false -out drift_check > drift_plan.log 2>&1
+          terraform plan -input=false -detailed-exitcode -out=drift_check
           EXIT_CODE=$?
           set -e
-          echo "Drift check exit code: $EXIT_CODE"
-          echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
-          terraform show -no-color drift_check > tfplanfile.txt || true
-          cat drift_plan.log
 
-        # upload the drift plan log as an artifact
-      - name: Upload Drift Plan Log
-        uses: actions/upload-artifact@v7
-        with:
-          name: drift_plan_log
-          path: ./S3/drift_plan.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
-        # send a notification if drift is detected
-      - name: Notify on Drift Detection
-        if: steps.drift_check.outputs.exit_code == '2'
+          if [ "$EXIT_CODE" -eq 1 ]; then
+            echo "Terraform plan failed."
+            exit 1
+          fi
+
+      - name: Check Plan Before Remediation
+        if: steps.plan.outputs.exit_code == '2'
         run: |
-          echo "Drift detected in the infrastructure. Please review the drift_plan.log artifact for details."
-          # You can add additional notification logic here, such as sending an email or Slack message.
+          terraform show -json drift_check > drift-plan.json
+
+          python - <<'PY'
+          import json
+          import sys
+
+          with open("drift-plan.json") as file:
+              plan = json.load(file)
+
+          drift = plan.get("resource_drift", [])
+          changes = plan.get("resource_changes", [])
+
+          drift_addresses = {
+              item["address"] for item in drift
+          }
+
+          planned_changes = [
+              item for item in changes
+              if item.get("change", {}).get("actions") != ["no-op"]
+          ]
+
+          if not drift:
+              print("Changes detected, but Terraform reports no resource drift.")
+              print("Automatic remediation is blocked.")
+              sys.exit(1)
+
+          if not planned_changes:
+              print("No resource changes need applying.")
+              sys.exit(1)
+
+          for item in planned_changes:
+              address = item["address"]
+              actions = item["change"]["actions"]
+
+              print(f"Checking {address}: {actions}")
+
+              if address not in drift_addresses:
+                  print("BLOCKED: This resource is not identified as drift.")
+                  sys.exit(1)
+
+              if actions != ["update"]:
+                  print("BLOCKED: Only in-place updates are automatically allowed.")
+                  print("Creation, deletion, and replacement require review.")
+                  sys.exit(1)
+
+          print("Checks passed. All planned changes are in-place updates")
+          print("for resources identified as drift.")
+          PY
+
+      - name: Apply Drift Remediation
+        if: steps.plan.outputs.exit_code == '2'
+        run: terraform apply -auto-approve drift_check
+
+      - name: Verify Remediation
+        if: steps.plan.outputs.exit_code == '2'
+        run: |
+          set +e
+          terraform plan -input=false -detailed-exitcode
+          EXIT_CODE=$?
+          set -e
+
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            echo "Remediation successful. No further changes detected."
+          elif [ "$EXIT_CODE" -eq 2 ]; then
+            echo "Changes remain after remediation. Review required."
+            exit 1
+          else
+            echo "Terraform verification failed."
+            exit 1
+          fi
+
+      - name: No Drift Detected
+        if: steps.plan.outputs.exit_code == '0'
+        run: echo "Infrastructure matches the Terraform configuration."
